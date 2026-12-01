@@ -77,7 +77,7 @@ export default function Stage({
 }) {
   const root = useRef<HTMLDivElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
-  // set when the stage starts to close: a focus hand-off that comes after this must not land on a stage that is going away
+  // set when the stage starts to close: the grow's settle that comes after this must not mark a stage that is going away
   const closingRef = useRef(false);
   const [shown, setShown] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -191,6 +191,10 @@ export default function Stage({
     el?.addEventListener("pointerup", onPointerUp, true);
     window.addEventListener("keydown", onStray);
     window.addEventListener("keyup", onStray);
+    // The piece takes focus now, synchronously with the mount: no frame, transition or timer is needed. Under
+    // software WebGL a frame can stall for many seconds, and a hand-off that waits for one would leave keys
+    // typed before it dropped. A close before any key lands leaves focus where the close puts it (closingRef).
+    (root.current?.querySelector<HTMLElement>("[data-autofocus]") ?? closeBtn.current)?.focus({ preventScroll: true });
     return () => {
       [html.style.overflow, body.style.position, body.style.top, body.style.width] = prev;
       window.scrollTo({ top: y, behavior: "instant" });
@@ -213,10 +217,11 @@ export default function Stage({
   const open = shown && !closing;
   const phase = closing ? "closing" : settled ? "open" : "opening";
 
-  // The piece gets focus when the grow has actually ended, not after a guessed delay. The grow is the root's own
-  // animation, so wait on its `finished` (a cancel or a replacement settles it too), and re-check on each frame for
-  // one started or replaced meanwhile. No animation at the next frame means no grow to wait for (no origin rect,
-  // zero duration, reduced motion). Nothing here is a timer, and a close never settles it.
+  // The phase ("opening" to "open") follows the grow's end, for the visuals and for the piece's deferred WebGL boot.
+  // It is not a focus hand-off: focus was already given at mount. The grow is the root's own animation, so wait on its
+  // `finished` (a cancel or a replacement settles it too), and re-check on each frame for one started or replaced
+  // meanwhile. No animation at the next frame means no grow to wait for (no origin rect, zero duration, reduced motion).
+  // Nothing here is a timer, and a close never settles it.
   useEffect(() => {
     if (!shown || settled) return;
     const el = root.current;
@@ -237,15 +242,11 @@ export default function Stage({
       cancelAnimationFrame(raf);
     };
   }, [shown, settled]);
-  useEffect(() => {
-    if (!settled || closingRef.current) return;
-    (root.current?.querySelector<HTMLElement>("[data-autofocus]") ?? closeBtn.current)?.focus({ preventScroll: true });
-  }, [settled]);
-  // a hidden tab runs no animation frames, so the stage would never show and never settle: hand focus over at once
+  // a hidden tab runs no animation frames, so the stage would never show and never settle: mark it open at once
   useEffect(() => {
     if (document.hidden) setSettled(true);
   }, []);
-  // the grow ends, or the browser cancels it: either way the piece can take focus. A child's transition, or the shrink
+  // the grow ends, or the browser cancels it: either way the stage is open. A child's transition, or the shrink
   // on close, does not count. Native listeners: React has no onTransitionCancel.
   useEffect(() => {
     const el = root.current;

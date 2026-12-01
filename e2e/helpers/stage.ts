@@ -4,13 +4,13 @@ import { expect, type Page } from "@playwright/test";
 export const stageOf = (page: Page) => page.getByRole("dialog");
 
 /**
- * Wait until a piece's stage has grown and holds focus: the state keys need before they reach the game.
- * Waits on data-stage and focus, never on time. A 3D piece can take a while to mount in CI's software renderer,
- * hence the timeout (the same ceiling the specs use for a stage).
+ * Wait until a piece's stage is up and holds focus: the state keys need before they reach the game. Focus is handed
+ * over at mount (JS time), so it does not wait on a frame. The stage is not waited on as "open": that follows the grow,
+ * and a grow needs frames, which software WebGL can hold back for many seconds. Waits on state, never on time.
  */
 export async function stageReady(page: Page, timeout = 15_000) {
   const stage = stageOf(page);
-  await expect(stage).toHaveAttribute("data-stage", "open", { timeout });
+  await expect(stage).not.toHaveAttribute("data-stage", "closing", { timeout });
   await expect.poll(() => stage.evaluate((el) => el.contains(document.activeElement)), { timeout }).toBe(true);
   return stage;
 }
