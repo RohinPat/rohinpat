@@ -4,15 +4,16 @@ import { describe, expect, it } from "vitest";
 
 // Fixed waits make e2e tests flaky: the CI runner draws WebGL in software, so any fixed delay is either too short
 // (a flake) or too long (a slow suite). Tests wait on state: a data-* attribute, focus, a visible element.
-// This counts `waitForTimeout(` per e2e file. The allow-list is today's count; it may only go down. When a spec
-// loses a wait, lower its number here in the same change; a file that goes above its number fails.
+// This counts `waitForTimeout(` per e2e file. The allow-list is today's count; a file that goes above its number
+// fails. Lowering is manual, not enforced: another PR can remove a wait, and a "must go down" check would fail
+// unrelated PRs after merges. When a spec loses a wait, lower its number here in the same change.
 const ALLOWED: Record<string, number> = {
   "a11y.spec.ts": 1,
   "cars-assist.spec.ts": 1,
   "cars-gearbox.spec.ts": 2,
   "cars-play.spec.ts": 1,
   "cars-polish.spec.ts": 3,
-  "cars-sets.spec.ts": 6,
+  "cars-sets.spec.ts": 4,
   "cars-tune.spec.ts": 1,
   "cars-world.spec.ts": 6,
   "easter-eggs.spec.ts": 1,
@@ -63,12 +64,5 @@ describe("e2e: no new fixed waits", () => {
       .filter(([file, n]) => n > (ALLOWED[file] ?? 0))
       .map(([file, n]) => `${file}: ${n} > allowed ${ALLOWED[file] ?? 0}`);
     expect(over, "wait on state instead (data-* attribute, focus, visible element)").toEqual([]);
-  });
-
-  it("the allow-list is kept tight: a count that went down is recorded down", () => {
-    const stale = Object.entries(ALLOWED)
-      .filter(([file, n]) => (counts[file] ?? 0) < n)
-      .map(([file, n]) => `${file}: now ${counts[file] ?? 0}, listed ${n}`);
-    expect(stale, "lower the allow-list entry to the current count").toEqual([]);
   });
 });
