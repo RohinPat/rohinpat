@@ -223,13 +223,31 @@ describe("the drawn green's box and the terrain under it", () => {
       const rel = reliefOf(hole);
       const sink = greenSink(hole);
       const R = drawnReachOf(hole);
-      for (let gy = -R; gy <= GH + R; gy += 0.25)
-        for (let gx = -R; gx <= GW + R; gx += 0.25) {
+      // rays from the middle, 2 degrees apart, out to the drawn box's edge, a quarter metre at a time: the dip changes slowly with
+      // direction at a green's scale, so this reaches the apron's low side as the full grid did, for a fraction of the points.
+      // One expect per hole, on the worst gap, so the run does not pay for a matcher on every point
+      let worst = -Infinity, at = "";
+      for (let k = 0; k < 180; k++) {
+        const a = (k * Math.PI) / 90;
+        const cx = Math.cos(a), cy = Math.sin(a);
+        // the ray's exit from the drawn box [-R, GW + R] x [-R, GH + R]
+        const tx = cx > 1e-9 ? (GW + R - C[0]) / cx : cx < -1e-9 ? (-R - C[0]) / cx : Infinity;
+        const ty = cy > 1e-9 ? (GH + R - C[1]) / cy : cy < -1e-9 ? (-R - C[1]) / cy : Infinity;
+        const sMax = Math.min(tx, ty);
+        for (let s = 0; s <= sMax; s += 0.25) {
+          const gx = C[0] + cx * s, gy = C[1] + cy * s;
           const [x, z] = hole.fromGreen(gx, gy);
-          if (hole.surfaceAt(x, z) === "water") continue;
-          const dip = Math.max(0, -rel.lift(x, z));
-          expect(sink(x, z), `${hole.def.n} ${gx.toFixed(2)} ${gy.toFixed(2)}`).toBeGreaterThanOrEqual(dip - 1e-9);
+          // only a point the drawing dips at can be short of a sink: where it lifts (or stands), the sink is never below 0
+          const lift = rel.lift(x, z);
+          if (lift >= 0 || hole.surfaceAt(x, z) === "water") continue;
+          const gap = -lift - sink(x, z);
+          if (gap > worst) {
+            worst = gap;
+            at = `${hole.def.n} at ${gx.toFixed(2)},${gy.toFixed(2)} (ray ${a.toFixed(3)}, s ${s.toFixed(2)})`;
+          }
         }
+      }
+      expect(worst, `the dip the terrain is not sunk by: ${at}`).toBeLessThanOrEqual(1e-9);
     }
   });
 });

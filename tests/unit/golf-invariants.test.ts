@@ -19,7 +19,14 @@ const MARKER_WATER = 3;
 /** a tee's level, m: the slope under it, a rise per metre */
 const LEVEL = 0.02;
 
-const hole = (n: number) => buildHole(DEFS.find((d) => d.n === n)!);
+// each hole is built once for the file (a build bakes its ground lazily, and the tests read the same ground): the same hole, the same terrain
+const built = new Map<number, BuiltHole>();
+const bareOf = new Map<number, BuiltHole>();
+const hole = (n: number) => {
+  let h = built.get(n);
+  if (!h) built.set(n, (h = buildHole(DEFS.find((d) => d.n === n)!)));
+  return h;
+};
 const ringOf = (h: BuiltHole, wi: number) => h.world.water[wi] as [number, number][];
 const lakeHoles = DEFS.filter((d) => d.water.some((w) => "shore" in w && !w.sea));
 
@@ -133,25 +140,46 @@ describe("the play ground is walkable", () => {
       const h = hole(d.n);
       const g = terrainOf(h);
       // the same hole without its declared landforms: the ground the steep spots are judged against
-      const bare = buildHole({ ...d, features: undefined, ground: d.ground && { ...d.ground, mounds: undefined } });
+      // (built once per hole, as hole() is)
+      let bare = bareOf.get(d.n);
+      if (!bare) bareOf.set(d.n, (bare = buildHole({ ...d, features: undefined, ground: d.ground && { ...d.ground, mounds: undefined } })));
       const gBare = terrainOf(bare);
       const ease = d.ground?.greenEase;
       const b = h.shape.box;
       let worst = 0, at = "";
-      for (let x = b.x0; x <= b.x1; x += 1)
-        for (let z = b.z0; z <= b.z1; z += 1) {
-          const sf = h.surfaceAt(x, z);
-          if (!IN_PLAY.includes(sf)) continue;
-          if (h.rockName(x, z) || g.fx.cliffs.some((c) => {
-            const q = c.at(x, z);
-            return q.along > -0.5 && q.along < 1.5 && q.c > -c.run * 4 - 4 && q.c < c.run + c.talus + 4;
-          })) continue;
-          const [gx, gy] = h.toGreen(x, z);
-          if (ease !== undefined && sf !== "green" && sf !== "fringe" && outsideGreen(h, gx, gy) < ease) continue;
-          const s = Math.hypot(...g.slope(x, z));
-          if (s <= 1 / 3) continue;
-          if (Math.hypot(...gBare.slope(x, z)) <= 1 / 3) continue;
-          if (s > worst) (worst = s), (at = `(${x}, ${z}) m`);
+      const check = (x: number, z: number) => {
+        const sf = h.surfaceAt(x, z);
+        if (!IN_PLAY.includes(sf)) return;
+        if (h.rockName(x, z) || g.fx.cliffs.some((c) => {
+          const q = c.at(x, z);
+          return q.along > -0.5 && q.along < 1.5 && q.c > -c.run * 4 - 4 && q.c < c.run + c.talus + 4;
+        })) return;
+        const [gx, gy] = h.toGreen(x, z);
+        if (ease !== undefined && sf !== "green" && sf !== "fringe" && outsideGreen(h, gx, gy) < ease) return;
+        const s = Math.hypot(...g.slope(x, z));
+        if (s <= 1 / 3) return;
+        if (Math.hypot(...gBare.slope(x, z)) <= 1 / 3) return;
+        if (s > worst) (worst = s), (at = `(${x}, ${z}) m`);
+      };
+      // a 1 m grid over the box, but only where there is play: the box is mostly not in play (hole 9's is 400 by 680 m), so a
+      // 4 m lattice finds the cells that hold play or touch it, and the 1 m grid runs in those cells alone. The grid is the same
+      // lattice as before (the box's corner plus whole metres), so every point it reads is one the full grid read
+      const C = 4;
+      const nx = Math.ceil((b.x1 - b.x0) / C) + 1, nz = Math.ceil((b.z1 - b.z0) / C) + 1;
+      const hit = new Uint8Array(nx * nz);
+      for (let i = 0; i < nx; i++)
+        for (let j = 0; j < nz; j++) hit[j * nx + i] = IN_PLAY.includes(h.surfaceAt(b.x0 + i * C, b.z0 + j * C)) ? 1 : 0;
+      for (let i = 0; i < nx; i++)
+        for (let j = 0; j < nz; j++) {
+          let near = false;
+          for (let di = -1; di <= 1 && !near; di++)
+            for (let dj = -1; dj <= 1 && !near; dj++) {
+              const a = i + di, c = j + dj;
+              if (a >= 0 && c >= 0 && a < nx && c < nz && hit[c * nx + a]) near = true;
+            }
+          if (!near) continue;
+          for (let x = b.x0 + i * C; x < b.x0 + (i + 1) * C && x <= b.x1; x += 1)
+            for (let z = b.z0 + j * C; z < b.z0 + (j + 1) * C && z <= b.z1; z += 1) check(x, z);
         }
       expect(worst, `slope 1 in ${(1 / worst).toFixed(1)} at ${at}`).toBeLessThanOrEqual(1 / 3);
     });
