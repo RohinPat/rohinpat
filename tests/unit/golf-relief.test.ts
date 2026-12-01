@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { NINE_DEFS, RANGE_DEF, buildHole } from "@/components/offhours/golf/course";
 import { GH, GW } from "@/components/offhours/golf/green";
 import { outsideGreen, terrainOf } from "@/components/offhours/golf/terrain";
-import { EXAG_MAX, EXAG_MIN, EXAG_TARGET, designOf, reliefOf } from "@/components/golf3d/relief";
+import { EXAG_MAX, EXAG_MIN, EXAG_TARGET, designOf, drawnReachOf, reliefOf } from "@/components/golf3d/relief";
+import { greenSink } from "@/components/golf3d/green3d";
 
 // The drawn green (relief.ts): its relief about its mean height is drawn K times as tall, full across the putting surface, and an
 // apron blends that back into the ground past the collar. Physics is the terrain's (terrain.ts): off the apron the drawn ground is
@@ -194,6 +195,59 @@ describe("what is drawn on the green sits on the drawn surface", () => {
           prev = cur;
         }
       }
+    }
+  });
+});
+
+describe("the drawn green's box and the terrain under it", () => {
+  // the mesh's box is the drawn reach (the bank or the apron, whichever is wider): past it the drawing lifts nothing and the
+  // terrain is not sunk, so the edge of the box is no step
+  it("lifts and sinks nothing past the drawn box, on every hole", () => {
+    for (const hole of holes) {
+      const rel = reliefOf(hole);
+      const sink = greenSink(hole);
+      const R = drawnReachOf(hole);
+      for (let gy = -R - 2; gy <= GH + R + 2; gy += 0.5)
+        for (let gx = -R - 2; gx <= GW + R + 2; gx += 0.5) {
+          if (gx > -R && gx < GW + R && gy > -R && gy < GH + R) continue;
+          const [x, z] = hole.fromGreen(gx, gy);
+          expect(rel.lift(x, z), `${hole.def.n} ${gx} ${gy}`).toBe(0);
+          expect(sink(x, z), `${hole.def.n} ${gx} ${gy}`).toBe(0);
+        }
+    }
+  });
+  // where the drawn green dips under the true ground (its low side, and the apron past it), the terrain sinks by at least as much,
+  // so the drawn surface is never hidden under the ground: the sink covers the apron's dip, not just the bank
+  it("sinks the terrain at least as far as the drawn green dips under it, on every hole", () => {
+    for (const hole of holes) {
+      const rel = reliefOf(hole);
+      const sink = greenSink(hole);
+      const R = drawnReachOf(hole);
+      // rays from the middle, 2 degrees apart, out to the drawn box's edge, a quarter metre at a time: the dip changes slowly with
+      // direction at a green's scale, so this reaches the apron's low side as the full grid did, for a fraction of the points.
+      // One expect per hole, on the worst gap, so the run does not pay for a matcher on every point
+      let worst = -Infinity, at = "";
+      for (let k = 0; k < 180; k++) {
+        const a = (k * Math.PI) / 90;
+        const cx = Math.cos(a), cy = Math.sin(a);
+        // the ray's exit from the drawn box [-R, GW + R] x [-R, GH + R]
+        const tx = cx > 1e-9 ? (GW + R - C[0]) / cx : cx < -1e-9 ? (-R - C[0]) / cx : Infinity;
+        const ty = cy > 1e-9 ? (GH + R - C[1]) / cy : cy < -1e-9 ? (-R - C[1]) / cy : Infinity;
+        const sMax = Math.min(tx, ty);
+        for (let s = 0; s <= sMax; s += 0.25) {
+          const gx = C[0] + cx * s, gy = C[1] + cy * s;
+          const [x, z] = hole.fromGreen(gx, gy);
+          // only a point the drawing dips at can be short of a sink: where it lifts (or stands), the sink is never below 0
+          const lift = rel.lift(x, z);
+          if (lift >= 0 || hole.surfaceAt(x, z) === "water") continue;
+          const gap = -lift - sink(x, z);
+          if (gap > worst) {
+            worst = gap;
+            at = `${hole.def.n} at ${gx.toFixed(2)},${gy.toFixed(2)} (ray ${a.toFixed(3)}, s ${s.toFixed(2)})`;
+          }
+        }
+      }
+      expect(worst, `the dip the terrain is not sunk by: ${at}`).toBeLessThanOrEqual(1e-9);
     }
   });
 });
